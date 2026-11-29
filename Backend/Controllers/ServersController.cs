@@ -9,10 +9,12 @@ namespace Backend.Controllers;
 public class ServersController : ControllerBase
 {
     private readonly ServersService _serversService;
+    private readonly AnalyticsService _analyticsService;
 
-    public ServersController(ServersService serversService)
+    public ServersController(ServersService serversService, AnalyticsService analyticsService)
     {
         _serversService = serversService;
+        _analyticsService = analyticsService;
     }
 
     [HttpPost]
@@ -75,6 +77,22 @@ public class ServersController : ControllerBase
             return NotFound();
         }
         var messages = await _serversService.GetMessagesAsync(serverId);
+        return Ok(messages);
+    }
+
+
+    [HttpGet("{id}/analytics/messages")]
+    public async Task<ActionResult<List<MessagesActivity>>> GetMessagesActivity(string id,
+        [FromQuery] DateTime start,
+        [FromQuery] DateTime end,
+        [FromQuery] string interval = "day")
+    {
+        if (!await _serversService.ExistsAsync(id))
+        {
+            return NotFound();
+        }
+        
+        var messages = await _analyticsService.GetMessagesActivityAsync(id, start, end, interval);
         return Ok(messages);
     }
 }

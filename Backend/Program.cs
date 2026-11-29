@@ -35,6 +35,7 @@ builder.Services.AddScoped<MessagesService>();
 builder.Services.AddScoped<UsersService>();
 builder.Services.AddScoped<ChannelsService>();
 builder.Services.AddScoped<ServersService>();
+builder.Services.AddScoped<AnalyticsService>();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("BlazorFrontend", policy =>
