@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 using Frontend;
 using Frontend.Services;
 using Frontend.State;
+using ApexCharts;
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 builder.RootComponents.Add<App>("#app");
@@ -17,5 +18,7 @@ builder.Services.AddScoped(sp => new HttpClient
 });
 builder.Services.AddScoped<UsersService>();
 builder.Services.AddScoped<ServersService>();
+builder.Services.AddScoped<AnalyticsService>();
 builder.Services.AddScoped<ServerSelectionState>();
+builder.Services.AddApexCharts();
 await builder.Build().RunAsync();

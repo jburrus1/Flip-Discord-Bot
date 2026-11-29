@@ -1,0 +1,99 @@
+@using ApexCharts
+@using Frontend.Models
+@using Frontend.Services
+@using Frontend.State
+
+@inject AnalyticsService AnalyticsService
+@inject ServerSelectionState ServerSelectionState
+
+@implements IDisposable
+
+<select @bind="interval" @bind:after="OnIntervalChanged">
+    <option value="day">Daily</option>
+    <option value="hour">Hourly</option>
+</select>
+<ApexChart TItem="MessagesActivity"
+           Title="Message Activity"
+           Height="750"
+           @ref="chart">
+    <ApexPointSeries TItem="MessagesActivity"
+                     Items="activities"
+                     Name="Messages"
+                     SeriesType="SeriesType.Line"
+                     XValue="@(a => a.Timestamp.ToString(
+                                 interval == "day" ? "MMM dd" : "MMM dd HH:mm"))"
+                     YValue="@(a => a.Count)" />
+</ApexChart>
+
+@code {
+    private List<MessagesActivity> activities = new();
+    private ApexChart<MessagesActivity>? chart;
+    private bool chartNeedsUpdate;
+
+    private string interval = "day";
+
+    protected override async Task OnInitializedAsync()
+    {
+        
+        ServerSelectionState.OnChange += OnServerChanged;
+        await LoadActivityAsync();
+    }
+    private async Task LoadActivityAsync()
+    {
+        var serverId = ServerSelectionState.SelectedServerId;
+        if (string.IsNullOrEmpty(serverId))
+        {
+            activities = new();
+            return;
+        }
+        var today = DateTime.UtcNow.Date;
+        DateTime start, end;
+        switch (interval)
+        {
+            case "day":
+                start = today.AddDays(-6);
+                end = today.AddDays(1);
+                break;
+            case "hour":
+                start = today.AddDays(-1);
+                end = today.AddDays(1);
+                break;
+            default:
+                // Display message?
+                return;
+        }
+        activities = await AnalyticsService.GetMessagesActivityAsync(serverId, start, end, interval);
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (chartNeedsUpdate && chart != null)
+        {
+            chartNeedsUpdate = false;
+            await chart.UpdateSeriesAsync();
+        }
+    }
+    
+    private void OnServerChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadActivityAsync();
+            chartNeedsUpdate = true;
+            StateHasChanged();
+        });
+    }
+    public void Dispose()
+    {
+        ServerSelectionState.OnChange -= OnServerChanged;
+    }
+    
+    public void OnIntervalChanged()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            await LoadActivityAsync();
+            chartNeedsUpdate = true;
+            StateHasChanged();
+        });
+    }
+}
