@@ -11,6 +11,10 @@
 {
     <p>Loading users...</p>
 }
+else if (errorMessage != null)
+{
+    <p>@errorMessage</p>
+}
 else if (string.IsNullOrEmpty(ServerSelectionState.SelectedServerId))
 {
     <p>No server selected.</p>
@@ -30,6 +34,7 @@ else
 }
 @code {
     private List<DiscordUser>? users;
+    private string? errorMessage;
 
     protected override async Task OnInitializedAsync()
     {
@@ -48,8 +53,16 @@ else
         }
 
         users = null;
+        errorMessage = null;
         StateHasChanged();
-        users = await UsersService.GetUsersAsync(serverId);
+        try
+        {
+            users = await UsersService.GetUsersAsync(serverId);
+        }
+        catch (Exception e)
+        {
+            errorMessage = $"Error loading users: {e.Message}";
+        }
     }
     private void OnServerChanged()
     {
