@@ -12,6 +12,19 @@
     <option value="day">Daily</option>
     <option value="hour">Hourly</option>
 </select>
+<select @bind="range" @bind:after="OnRangeChanged">
+    @if (interval == "day")
+    {
+        <option value="week">Past Week</option>
+        <option value="month">Past Month</option>
+    }
+    else if (interval == "hour")
+    {
+        <option value="12hours">Past 12 Hours</option>
+        <option value="24hours">Past 24 Hours</option>
+        <option value="48hours">Past 48 Hours</option>
+    }
+</select>
 <ApexChart TItem="MessagesActivity"
            Title="Message Activity"
            Height="750"
@@ -19,7 +32,7 @@
     <ApexPointSeries TItem="MessagesActivity"
                      Items="activities"
                      Name="Messages"
-                     SeriesType="SeriesType.Line"
+                     SeriesType="SeriesType.Bar"
                      XValue="@(a => a.Timestamp.ToString(
                                  interval == "day" ? "MMM dd" : "MMM dd HH:mm"))"
                      YValue="@(a => a.Count)" />
@@ -31,6 +44,7 @@
     private bool chartNeedsUpdate;
 
     private string interval = "day";
+    private string range = "week";
 
     protected override async Task OnInitializedAsync()
     {
@@ -47,16 +61,30 @@
             return;
         }
         var today = DateTime.UtcNow.Date;
+        var now = DateTime.UtcNow;
+        DateTime flooredHour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, now.Kind);
         DateTime start, end;
-        switch (interval)
+        switch (range)
         {
-            case "day":
+            case "week":
                 start = today.AddDays(-6);
                 end = today.AddDays(1);
                 break;
-            case "hour":
-                start = today.AddDays(-1);
+            case "month":
+                start = today.AddMonths(-1);
                 end = today.AddDays(1);
+                break;
+            case "12hours":
+                start = flooredHour.AddHours(-11);
+                end = flooredHour.AddHours(1);
+                break;
+            case "24hours":
+                start = flooredHour.AddHours(-23);
+                end = flooredHour.AddHours(1);
+                break;
+            case "48hours":
+                start = flooredHour.AddHours(-47);
+                end = flooredHour.AddHours(1);
                 break;
             default:
                 // Display message?
@@ -72,28 +100,31 @@
             await chart.UpdateSeriesAsync();
         }
     }
-    
-    private void OnServerChanged()
-    {
-        _ = InvokeAsync(async () =>
-        {
-            await LoadActivityAsync();
-            chartNeedsUpdate = true;
-            StateHasChanged();
-        });
-    }
     public void Dispose()
     {
         ServerSelectionState.OnChange -= OnServerChanged;
     }
     
-    public void OnIntervalChanged()
+    private async Task RefreshChartAsync()
     {
-        _ = InvokeAsync(async () =>
-        {
-            await LoadActivityAsync();
-            chartNeedsUpdate = true;
-            StateHasChanged();
-        });
+        await LoadActivityAsync();
+        chartNeedsUpdate = true;
+        StateHasChanged();
+    }
+    
+    private void OnServerChanged()
+    {
+        _ = InvokeAsync(RefreshChartAsync);
+    }
+    
+    private async Task OnIntervalChanged()
+    {
+        range = interval == "day" ? "week" : "24hours";
+        await RefreshChartAsync();
+    }
+    
+    private async Task OnRangeChanged()
+    {
+        await RefreshChartAsync();
     }
 }
