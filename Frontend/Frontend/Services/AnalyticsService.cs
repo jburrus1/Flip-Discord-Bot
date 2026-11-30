@@ -22,4 +22,15 @@ public class AnalyticsService
                    $"api/Servers/{serverId}/analytics/messages?start={start:O}&end={end:O}&interval={interval}")
                ?? new List<MessagesActivity>();
     }
+    
+    
+    public async Task<List<ChannelActivity>> GetChannelActivityAsync(string serverId,
+        DateTime start,
+        DateTime end)
+    {
+        var debug = await _http.GetFromJsonAsync<List<ChannelActivity>>(
+                   $"api/Servers/{serverId}/analytics/channels?start={start:O}&end={end:O}")
+               ?? new List<ChannelActivity>();
+        return debug;
+    }
 }

@@ -97,7 +97,7 @@ public class ServersController : ControllerBase
     }
 
     [HttpGet("{id}/analytics/channels")]
-    public async Task<ActionResult<List<MessagesActivity>>> GetChannelsActivity(string id,
+    public async Task<ActionResult<List<ChannelActivity>>> GetChannelsActivity(string id,
         [FromQuery] DateTime start,
         [FromQuery] DateTime end)
     {

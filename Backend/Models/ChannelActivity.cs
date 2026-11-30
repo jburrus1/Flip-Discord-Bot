@@ -6,10 +6,10 @@ public class ChannelActivity
     public string Id { get; set; }
     public int MessageCount { get; set; }
     
-    public ChannelActivity(string name, string id, int count)
+    public ChannelActivity(string name, string id, int messageCount)
     {
         Name = name;
-        MessageCount = count;
+        MessageCount = messageCount;
         Id = id;
     }
 }
