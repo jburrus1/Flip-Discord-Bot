@@ -15,6 +15,10 @@ import (
 
 func SyncMessagesDb(dg *discordgo.Session, serverId string) {
 	channels, err := discord.GetChannels(dg, serverId)
+	if err != nil {
+		log.Println(err)
+		return
+	}
 
 	recent := GetMostRecentMessage(dg, serverId)
 	afterId := ""
@@ -22,6 +26,7 @@ func SyncMessagesDb(dg *discordgo.Session, serverId string) {
 		afterId = recent.ID
 	}
 
+	var records []messageRecord
 	for _, channel := range channels {
 		if channel.Type != discordgo.ChannelTypeGuildText {
 			continue
@@ -30,42 +35,64 @@ func SyncMessagesDb(dg *discordgo.Session, serverId string) {
 		if err != nil {
 			continue
 		}
-		if messages == nil {
-			continue
-		}
 		for _, message := range messages {
-			SaveMessage(message)
+			if record, ok := newMessageRecord(message); ok {
+				records = append(records, record)
+			}
 		}
 	}
+	if len(records) == 0 {
+		return
+	}
+
+	body, err := json.Marshal(records)
 	if err != nil {
 		log.Println(err)
 		return
 	}
-	log.Println(os.Getenv("BACKEND_URL") + "/api/Messages")
+	resp, err := http.Post(os.Getenv("BACKEND_URL")+"/api/Messages/bulk", "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Println(err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		responseBody, _ := io.ReadAll(resp.Body)
+		log.Printf("Failed to save %d messages for server %s: %s - %s", len(records), serverId, resp.Status, responseBody)
+	}
 }
 
-func SaveMessage(message *discordgo.Message) {
-	if message.Author == nil {
-		return
-	}
-	if message.Content == "" {
-		return
-	}
-	log.Println("Saving message: " + message.Content)
+type messageRecord struct {
+	ID        string    `json:"id"`
+	AuthorID  string    `json:"authorId"`
+	ChannelID string    `json:"channelId"`
+	Content   string    `json:"content"`
+	Timestamp time.Time `json:"timestamp"`
+}
 
-	body, err := json.Marshal(struct {
-		ID        string    `json:"id"`
-		AuthorID  string    `json:"authorId"`
-		ChannelID string    `json:"channelId"`
-		Content   string    `json:"content"`
-		Timestamp time.Time `json:"timestamp"`
-	}{
+func newMessageRecord(message *discordgo.Message) (messageRecord, bool) {
+	if message == nil || message.Author == nil || message.Content == "" {
+		return messageRecord{}, false
+	}
+
+	return messageRecord{
 		ID:        message.ID,
 		AuthorID:  message.Author.ID,
 		ChannelID: message.ChannelID,
 		Content:   message.Content,
 		Timestamp: message.Timestamp.UTC(),
-	})
+	}, true
+}
+
+func SaveMessage(message *discordgo.Message) {
+	record, ok := newMessageRecord(message)
+	if !ok {
+		return
+	}
+	log.Println("Saving message: " + message.Content)
+
+	body, err := json.Marshal(record)
 	if err != nil {
 		log.Println(err)
 		return
