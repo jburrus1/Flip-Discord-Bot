@@ -22,6 +22,18 @@ public class MessagesController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = message.Id }, message);
     }
 
+    [HttpPost("bulk")]
+    public async Task<IActionResult> CreateBulk(
+        List<DiscordMessage?> messages, CancellationToken cancellationToken)
+    {
+        if (messages.Any(message => message is null))
+            return BadRequest("The message array cannot contain null entries.");
+
+        var inserted = await _messagesService.AddBulkAsync(
+            messages.OfType<DiscordMessage>(), cancellationToken);
+        return Ok(new { inserted, skipped = messages.Count - inserted });
+    }
+
     [HttpGet("user/{userId}")]
     public async Task<ActionResult<List<DiscordMessage>>> GetByUserId(string userId)
     {
