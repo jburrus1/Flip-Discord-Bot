@@ -22,7 +22,7 @@ import (
 const messageBatchSize = 500
 
 var messageSyncMu sync.Mutex
-var messageBulkClient = &http.Client{Timeout: 30 * time.Second}
+var messageSyncClient = &http.Client{Timeout: 30 * time.Second}
 
 func SyncMessagesDb(dg *discordgo.Session, serverID string) {
 	messageSyncMu.Lock()
@@ -43,18 +43,19 @@ func SyncMessagesDb(dg *discordgo.Session, serverID string) {
 		return
 	}
 
+	savedAuthors := make(map[string]struct{})
 	for _, channel := range channels {
 		if channel.Type != discordgo.ChannelTypeGuildText {
 			continue
 		}
 		checkpointPath := filepath.Join(checkpointDir, channel.ID)
-		if err := syncChannelMessages(dg, channel.ID, checkpointPath); err != nil {
+		if err := syncChannelMessages(dg, channel.ID, checkpointPath, savedAuthors); err != nil {
 			log.Printf("Failed to sync messages for channel %s: %v", channel.ID, err)
 		}
 	}
 }
 
-func syncChannelMessages(dg *discordgo.Session, channelID, checkpointPath string) error {
+func syncChannelMessages(dg *discordgo.Session, channelID, checkpointPath string, savedAuthors map[string]struct{}) error {
 	checkpoint, err := os.ReadFile(checkpointPath)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -70,9 +71,17 @@ func syncChannelMessages(dg *discordgo.Session, channelID, checkpointPath string
 		lastID := batch[len(batch)-1].ID
 		records := make([]messageRecord, 0, len(batch))
 		for _, message := range batch {
-			if record, ok := newMessageRecord(message); ok {
-				records = append(records, record)
+			record, ok := newMessageRecord(message)
+			if !ok {
+				continue
 			}
+			if _, saved := savedAuthors[record.AuthorID]; !saved {
+				if err := saveDiscordUser(messageSyncClient, message.Author); err != nil {
+					return fmt.Errorf("saving author %s for message %s: %w", record.AuthorID, record.ID, err)
+				}
+				savedAuthors[record.AuthorID] = struct{}{}
+			}
+			records = append(records, record)
 		}
 		if len(records) > 0 {
 			result, err := postMessageBatch(records)
@@ -117,7 +126,7 @@ func postMessageBatch(records []messageRecord) (messageBatchResult, error) {
 	if err != nil {
 		return result, err
 	}
-	resp, err := messageBulkClient.Post(os.Getenv("BACKEND_URL")+"/api/Messages/bulk", "application/json", bytes.NewReader(body))
+	resp, err := messageSyncClient.Post(os.Getenv("BACKEND_URL")+"/api/Messages/bulk", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return result, err
 	}

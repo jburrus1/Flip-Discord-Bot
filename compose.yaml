@@ -37,9 +37,13 @@ services:
     environment:
       BACKEND_URL: http://backend:8080
       DISCORD_TOKEN: ${DISCORD_TOKEN}
+      MESSAGE_SYNC_CHECKPOINT_DIR: /var/lib/flip/checkpoints
+    volumes:
+      - message_checkpoints:/var/lib/flip/checkpoints
     depends_on:
       backend:
         condition: service_healthy
 
 volumes:
   postgres_data:
+  message_checkpoints:

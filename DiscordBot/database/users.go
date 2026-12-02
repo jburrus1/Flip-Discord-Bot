@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"discord-bot/discord"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -25,31 +27,41 @@ func SyncUsersDb(dg *discordgo.Session, guildID string) {
 }
 
 func SaveUser(member *discordgo.Member) {
-
 	if member.User == nil {
 		return
 	}
 	log.Println("Saving user:", member.User.Username)
+	if err := saveDiscordUser(http.DefaultClient, member.User); err != nil {
+		log.Printf("Failed to save user %s: %v", member.User.ID, err)
+	}
+}
 
+func saveDiscordUser(client *http.Client, user *discordgo.User) error {
 	body, err := json.Marshal(struct {
 		ID       string `json:"id"`
 		Username string `json:"username"`
 	}{
-		ID:       member.User.ID,
-		Username: member.User.Username,
+		ID:       user.ID,
+		Username: user.Username,
 	})
 	if err != nil {
-		log.Println(err)
-		return
+		return err
 	}
 
-	resp, err := http.Post(os.Getenv("BACKEND_URL")+"/api/Users", "application/json", bytes.NewReader(body))
+	resp, err := client.Post(os.Getenv("BACKEND_URL")+"/api/Users", "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Println(err)
-		return
+		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		responseBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("%s - %s", resp.Status, responseBody)
+	}
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
 }
+
 func RegisterUserToServer(member *discordgo.Member, guildID string) {
 	if member.User == nil {
 		return
