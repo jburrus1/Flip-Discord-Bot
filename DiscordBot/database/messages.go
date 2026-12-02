@@ -4,63 +4,131 @@ import (
 	"bytes"
 	"discord-bot/discord"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
 
-func SyncMessagesDb(dg *discordgo.Session, serverId string) {
-	channels, err := discord.GetChannels(dg, serverId)
+const messageBatchSize = 500
+
+var messageSyncMu sync.Mutex
+var messageBulkClient = &http.Client{Timeout: 30 * time.Second}
+
+func SyncMessagesDb(dg *discordgo.Session, serverID string) {
+	messageSyncMu.Lock()
+	defer messageSyncMu.Unlock()
+
+	channels, err := discord.GetChannels(dg, serverID)
 	if err != nil {
-		log.Println(err)
+		log.Printf("Failed to list channels for server %s: %v", serverID, err)
 		return
 	}
 
-	recent := GetMostRecentMessage(dg, serverId)
-	afterId := ""
-	if recent != nil {
-		afterId = recent.ID
+	checkpointDir := os.Getenv("MESSAGE_SYNC_CHECKPOINT_DIR")
+	if checkpointDir == "" {
+		checkpointDir = filepath.Join(os.TempDir(), "flip-message-sync")
+	}
+	if err := os.MkdirAll(checkpointDir, 0700); err != nil {
+		log.Printf("Failed to create message checkpoint directory: %v", err)
+		return
 	}
 
-	var records []messageRecord
 	for _, channel := range channels {
 		if channel.Type != discordgo.ChannelTypeGuildText {
 			continue
 		}
-		messages, err := GetMessagesAfter(dg, channel.ID, afterId)
-		if err != nil {
-			continue
+		checkpointPath := filepath.Join(checkpointDir, channel.ID)
+		if err := syncChannelMessages(dg, channel.ID, checkpointPath); err != nil {
+			log.Printf("Failed to sync messages for channel %s: %v", channel.ID, err)
 		}
-		for _, message := range messages {
+	}
+}
+
+func syncChannelMessages(dg *discordgo.Session, channelID, checkpointPath string) error {
+	checkpoint, err := os.ReadFile(checkpointPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	messages, err := GetMessagesAfter(dg, channelID, string(checkpoint))
+	if err != nil {
+		return fmt.Errorf("fetching history after checkpoint %q: %w", checkpoint, err)
+	}
+	log.Printf("Message sync for channel %s fetched %d messages after checkpoint %q", channelID, len(messages), checkpoint)
+
+	for batch := range slices.Chunk(messages, messageBatchSize) {
+		lastID := batch[len(batch)-1].ID
+		records := make([]messageRecord, 0, len(batch))
+		for _, message := range batch {
 			if record, ok := newMessageRecord(message); ok {
 				records = append(records, record)
 			}
 		}
+		if len(records) > 0 {
+			result, err := postMessageBatch(records)
+			if err != nil {
+				return fmt.Errorf("posting %d messages through %s: %w", len(records), lastID, err)
+			}
+			log.Printf("Message sync for channel %s through %s: sent %d, inserted %d, already stored %d",
+				channelID, lastID, len(records), result.Inserted, result.Skipped)
+		}
+		if err := writeMessageCheckpoint(checkpointPath, lastID); err != nil {
+			return fmt.Errorf("saving checkpoint %s: %w", lastID, err)
+		}
 	}
-	if len(records) == 0 {
-		return
-	}
+	return nil
+}
 
+func writeMessageCheckpoint(path, messageID string) error {
+	file, err := os.CreateTemp(filepath.Dir(path), ".checkpoint-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+
+	_, writeErr := file.WriteString(messageID)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
+}
+
+type messageBatchResult struct {
+	Inserted int `json:"inserted"`
+	Skipped  int `json:"skipped"`
+}
+
+func postMessageBatch(records []messageRecord) (messageBatchResult, error) {
+	var result messageBatchResult
 	body, err := json.Marshal(records)
 	if err != nil {
-		log.Println(err)
-		return
+		return result, err
 	}
-	resp, err := http.Post(os.Getenv("BACKEND_URL")+"/api/Messages/bulk", "application/json", bytes.NewReader(body))
+	resp, err := messageBulkClient.Post(os.Getenv("BACKEND_URL")+"/api/Messages/bulk", "application/json", bytes.NewReader(body))
 	if err != nil {
-		log.Println(err)
-		return
+		return result, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		responseBody, _ := io.ReadAll(resp.Body)
-		log.Printf("Failed to save %d messages for server %s: %s - %s", len(records), serverId, resp.Status, responseBody)
+		return result, fmt.Errorf("%s - %s", resp.Status, responseBody)
 	}
+	err = json.NewDecoder(resp.Body).Decode(&result)
+	return result, err
 }
 
 type messageRecord struct {
@@ -143,31 +211,40 @@ func GetMostRecentMessage(dg *discordgo.Session, serverID string) *discordgo.Mes
 	return &message
 }
 
+// GetMessagesAfter returns channel history after afterID, oldest first.
 func GetMessagesAfter(s *discordgo.Session, channelID string, afterID string) ([]*discordgo.Message, error) {
+	const pageSize = 100
 	var allMessages []*discordgo.Message
+	beforeID := ""
 
+	// Page backwards so a full newest-first page cannot skip older messages.
 	for {
-		messages, err := s.ChannelMessages(
-			channelID, 100, "", afterID, "",
-		)
+		page, err := s.ChannelMessages(channelID, pageSize, beforeID, "", "")
 		if err != nil {
 			return nil, err
 		}
-
-		if len(messages) == 0 {
+		reachedCheckpoint := false
+		for _, message := range page {
+			if compareMessageIDs(message.ID, afterID) <= 0 {
+				reachedCheckpoint = true
+				break
+			}
+			allMessages = append(allMessages, message)
+		}
+		if reachedCheckpoint || len(page) == 0 {
 			break
 		}
-
-		allMessages = append(allMessages, messages...)
-
-		// Discord returns messages newest first.
-		// Advance to the newest message in this batch.
-		afterID = messages[0].ID
-
-		if len(messages) < 100 {
-			break
-		}
+		beforeID = page[len(page)-1].ID
 	}
 
+	slices.Reverse(allMessages)
 	return allMessages, nil
+}
+
+func compareMessageIDs(a, b string) int {
+	// Discord snowflakes are decimal strings. Compare lengths first for numeric order.
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(a, b)
 }
