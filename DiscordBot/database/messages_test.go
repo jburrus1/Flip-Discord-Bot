@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,8 @@ func TestSyncChannelMessagesSavesHistoricalAuthors(t *testing.T) {
 			var records []messageRecord
 			if err := json.NewDecoder(r.Body).Decode(&records); err != nil || len(records) != 2 {
 				t.Errorf("unexpected message payload: %v, %v", records, err)
+			} else if records[0].ID != "301" || records[1].ID != "302" || records[1].Content != "second" {
+				t.Errorf("unexpected message order or content: %v", records)
 			}
 			if userPosts != 2 || failUserSave {
 				t.Error("messages posted before author was saved")
@@ -133,10 +137,10 @@ func TestSyncChannelMessagesSavesHistoricalAuthors(t *testing.T) {
 			json.NewEncoder(w).Encode(messageBatchResult{Inserted: len(records)})
 		default:
 			if r.URL.Query().Get("before") == "" {
-				json.NewEncoder(w).Encode([]discordgo.Message{
-					{ID: "302", ChannelID: channelID, Author: author, Content: "second"},
-					{ID: "301", ChannelID: channelID, Author: author, Content: "first"},
-				})
+				w.Write([]byte(`[
+					{"id":"302","channel_id":"100","author":{"id":"200","username":"historical-author"},"content":"second","components":[{"type":20}]},
+					{"id":"301","channel_id":"100","author":{"id":"200","username":"historical-author"},"content":"first"}
+				]`))
 			} else {
 				json.NewEncoder(w).Encode([]discordgo.Message{})
 			}
@@ -175,5 +179,93 @@ func TestSyncChannelMessagesSavesHistoricalAuthors(t *testing.T) {
 	}
 	if data, err := os.ReadFile(checkpoint); err != nil || string(data) != "302" {
 		t.Fatalf("checkpoint after retry = %q, %v, want 302", data, err)
+	}
+}
+
+func TestSyncChannelMessagesResumesBackwardScan(t *testing.T) {
+	const channelID = "100"
+	var requests []string
+	var posted []string
+	failSecondBatch := true
+	transport := messageSyncTestTransport(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/Users":
+			w.WriteHeader(http.StatusCreated)
+		case "/api/Messages/bulk":
+			var records []messageRecord
+			if err := json.NewDecoder(r.Body).Decode(&records); err != nil || len(records) != messageBatchSize {
+				t.Errorf("expected a full bulk batch, got %d records: %v", len(records), err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			requests = append(requests, "post")
+			posted = append(posted, records[0].ID)
+			if records[0].ID == "2" && failSecondBatch {
+				failSecondBatch = false
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			json.NewEncoder(w).Encode(messageBatchResult{Inserted: len(records)})
+		default:
+			before := r.URL.Query().Get("before")
+			requests = append(requests, before)
+			next := 1002
+			if before != "" {
+				next, _ = strconv.Atoi(before)
+			}
+			page := make([]*discordgo.Message, 0, 100)
+			for id := next - 1; id > 0 && len(page) < 100; id-- {
+				page = append(page, &discordgo.Message{
+					ID: strconv.Itoa(id), ChannelID: channelID, Content: "message",
+					Author: &discordgo.User{ID: "200", Username: "author"},
+				})
+			}
+			json.NewEncoder(w).Encode(page)
+		}
+	})
+	client := &http.Client{Transport: transport}
+	originalClient := messageSyncClient
+	messageSyncClient = client
+	t.Cleanup(func() { messageSyncClient = originalClient })
+	t.Setenv("BACKEND_URL", "http://backend.test")
+
+	session, err := discordgo.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Client = client
+	checkpoint := filepath.Join(t.TempDir(), channelID)
+	// Start with the plain message ID format written by older versions.
+	if err := os.WriteFile(checkpoint, []byte("1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncChannelMessages(session, channelID, checkpoint, make(map[string]struct{})); err == nil {
+		t.Fatal("expected the second bulk POST to fail")
+	}
+	if len(requests) < 7 || requests[5] != "post" || requests[6] != "502" {
+		t.Fatalf("first batch should post before fetching older pages, got %v", requests)
+	}
+	data, err := os.ReadFile(checkpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress messageScanProgress
+	wantProgress := messageScanProgress{Checkpoint: "1", NewestID: "1001", BeforeID: "502"}
+	if err := json.Unmarshal(data, &progress); err != nil || progress != wantProgress {
+		t.Fatalf("progress = %+v, %v, want %+v", progress, err, wantProgress)
+	}
+
+	requests = nil
+	if err := syncChannelMessages(session, channelID, checkpoint, make(map[string]struct{})); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) == 0 || requests[0] != "502" {
+		t.Fatalf("retry did not start at the saved cursor: %v", requests)
+	}
+	if want := []string{"502", "2", "2"}; !slices.Equal(posted, want) {
+		t.Errorf("posted batch starts = %v, want %v", posted, want)
+	}
+	if data, err := os.ReadFile(checkpoint); err != nil || string(data) != "1001" {
+		t.Fatalf("completed checkpoint = %q, %v, want 1001", data, err)
 	}
 }
