@@ -1,0 +1,117 @@
+@using ApexCharts
+@using Frontend.Models
+@using Frontend.Services
+@using Frontend.State
+
+@inject AnalyticsService AnalyticsService
+@inject ServerSelectionState ServerSelectionState
+
+@implements IDisposable
+
+
+<select @bind="range" @bind:after="OnRangeChanged">
+    <option value="hour">Past Hour</option>
+    <option value="day">Past Day</option>
+    <option value="week">Past Week</option>
+    <option value="month">Past Month</option>
+    <option value="year">Past Year</option>
+</select>
+
+
+<ApexChart TItem="ChannelActivity"
+           Title="Channel Activity"
+           Height="750"
+           @ref="chart">
+    <ApexPointSeries TItem="ChannelActivity"
+                     Items="activities"
+                     Name="Messages"
+                     SeriesType="SeriesType.Bar"
+                     XValue="@(a => a.Name)"
+                     YValue="@(a => a.MessageCount)" />
+</ApexChart>
+
+@code {
+    private List<ChannelActivity> activities = new();
+    private ApexChart<ChannelActivity>? chart;
+    private string range = "week";
+    private bool chartNeedsUpdate;
+    
+    
+    protected override async Task OnInitializedAsync()
+    {
+        ServerSelectionState.OnChange += OnServerChanged;
+        await LoadActivityAsync();
+    }
+    
+    private async Task LoadActivityAsync()
+    {
+        var serverId = ServerSelectionState.SelectedServerId;
+        if (string.IsNullOrEmpty(serverId))
+        {
+            activities = new();
+            return;
+        }
+        var today = DateTime.UtcNow.Date;
+        var now = DateTime.UtcNow;
+        DateTime flooredHour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, now.Kind);
+        DateTime start, end;
+        switch (range)
+        {
+            case "hour":
+                start = flooredHour;
+                end = flooredHour.AddHours(1);
+                break;
+            case "day":
+                start = today;
+                end = today.AddDays(1);
+                break;
+            case "week":
+                start = today.AddDays(-6);
+                end = today.AddDays(1);
+                break;
+            case "month":
+                start = today.AddMonths(-1);
+                end = flooredHour.AddDays(1);
+                break;
+            case "year":
+                start = flooredHour.AddYears(-1);
+                end = flooredHour.AddDays(1);
+                break;
+            default:
+                // Display message?
+                return;
+        }
+        activities = await AnalyticsService.GetChannelActivityAsync(serverId, start, end);
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (chartNeedsUpdate && chart != null)
+        {
+            chartNeedsUpdate = false;
+            await chart.UpdateSeriesAsync();
+        }
+    }
+    
+    private async Task RefreshChartAsync()
+    {
+        await LoadActivityAsync();
+        chartNeedsUpdate = true;
+        StateHasChanged();
+    }
+    
+    public void Dispose()
+    {
+        ServerSelectionState.OnChange -= OnServerChanged;
+    }
+    
+    
+    private void OnServerChanged()
+    {
+        _ = InvokeAsync(RefreshChartAsync);
+    }
+
+    private async Task OnRangeChanged()
+    {
+        await RefreshChartAsync();
+    }
+}

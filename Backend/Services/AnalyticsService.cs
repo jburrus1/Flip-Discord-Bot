@@ -54,6 +54,20 @@ public class AnalyticsService
         return FillMissingIntervals(activities, start, end, interval);
     }
     
+    public async Task<List<ChannelActivity>> GetChannelActivityAsync(string serverId, DateTime start, DateTime end)
+    {
+        var query = _dbContext.Messages.Where(m =>
+            m.Channel.ServerId == serverId && m.Timestamp >= start && m.Timestamp < end);
+        var activities = new List<ChannelActivity>();
+        var grouped = query.GroupBy(m => m.Channel).Select(g =>
+            new ChannelActivity(
+                g.Key.Name,
+                g.Key.Id,
+                g.Count()));
+        activities = await grouped.ToListAsync();
+        return FillMissingChannels(activities);
+    }
+    
     private List<MessagesActivity> FillMissingIntervals(
         List<MessagesActivity> activities,
         DateTime start,
@@ -95,6 +109,25 @@ public class AnalyticsService
             }
         }
 
+        return filled;
+    }
+
+    private List<ChannelActivity> FillMissingChannels(
+        List<ChannelActivity> activities)
+    {
+        var activitiesDict = activities.ToDictionary(a => a.Id);
+        var filled = new List<ChannelActivity>();
+        foreach (var channel in _dbContext.Channels)
+        {
+            if (activitiesDict.TryGetValue(channel.Id, out var curActivity))
+            {
+                filled.Add(curActivity);
+            }
+            else
+            {
+                filled.Add(new ChannelActivity(channel.Name, channel.Id, 0));
+            }
+        }
         return filled;
     }
 }
