@@ -4,11 +4,11 @@
 
 @inject AnalyticsService AnalyticsService
 
-<ApexChart TItem="ChannelActivity"
-           Title="Channel Activity"
+<ApexChart TItem="ActivityCount"
+           Title="@(GroupByUser ? "User Activity" : "Channel Activity")"
            Height="300"
            @ref="chart">
-    <ApexPointSeries TItem="ChannelActivity"
+    <ApexPointSeries TItem="ActivityCount"
                      Items="activities"
                      Name="Messages"
                      SeriesType="SeriesType.Pie"
@@ -20,18 +20,19 @@
     [Parameter] public string? ServerId { get; set; }
     [Parameter] public DateTime Start { get; set; }
     [Parameter] public DateTime End { get; set; }
+    [Parameter] public bool GroupByUser { get; set; }
 
-    private List<ChannelActivity> activities = new();
-    private ApexChart<ChannelActivity>? chart;
+    private List<ActivityCount> activities = new();
+    private ApexChart<ActivityCount>? chart;
     private bool chartNeedsUpdate;
-    private (string? ServerId, DateTime Start, DateTime End)? requestedActivity;
+    private (string? ServerId, DateTime Start, DateTime End, bool GroupByUser)? requestedActivity;
     private int requestVersion;
 
     protected override Task OnParametersSetAsync() => LoadActivityAsync();
 
     private async Task LoadActivityAsync()
     {
-        var request = (ServerId, Start, End);
+        var request = (ServerId, Start, End, GroupByUser);
         if (requestedActivity == request)
         {
             return;
@@ -39,16 +40,16 @@
 
         requestedActivity = request;
         var version = ++requestVersion;
-        var result = ServerId is { Length: > 0 } serverId
-            ? (await AnalyticsService.GetChannelActivityAsync(serverId, Start, End))
-                .Where(a => a.MessageCount > 0)
-                .OrderByDescending(a => a.MessageCount)
-                .ToList()
-            : new List<ChannelActivity>();
+        var result = request.ServerId is { Length: > 0 } serverId
+            ? await AnalyticsService.GetActivityBreakdownAsync(serverId, request.Start, request.End, request.GroupByUser)
+            : new List<ActivityCount>();
 
         if (version == requestVersion)
         {
-            activities = result;
+            activities = result
+                .Where(a => a.MessageCount > 0)
+                .OrderByDescending(a => a.MessageCount)
+                .ToList();
             chartNeedsUpdate = true;
         }
     }
