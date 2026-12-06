@@ -25,6 +25,25 @@ public class MessagesService
         
         return message;
     }
+
+    public async Task<int> AddBulkAsync(
+        IEnumerable<DiscordMessage> messages, CancellationToken cancellationToken)
+    {
+        var batch = messages.DistinctBy(message => message.Id).ToArray();
+        if (batch.Length == 0)
+            return 0;
+
+        var ids = batch.Select(message => message.Id).ToArray();
+        var existingIds = await _dbContext.Messages
+            .Where(message => ids.Contains(message.Id))
+            .Select(message => message.Id)
+            .ToHashSetAsync(cancellationToken);
+        var newMessages = batch.Where(message => !existingIds.Contains(message.Id)).ToArray();
+
+        await _dbContext.Messages.AddRangeAsync(newMessages, cancellationToken);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        return newMessages.Length;
+    }
     
     public async Task<bool> DeleteAsync(string id)
     {

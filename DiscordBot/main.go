@@ -26,12 +26,12 @@ func main() {
 		discordgo.IntentsGuildMembers |
 		discordgo.IntentsGuilds
 
+	addHandlers(dg)
 	if err := dg.Open(); err != nil {
 		log.Fatal(err)
 	}
 	defer dg.Close()
 
-	addHandlers(dg)
 	addCommands(dg)
 
 	log.Println("Bot is running!")
