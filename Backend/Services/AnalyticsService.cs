@@ -13,11 +13,33 @@ public class AnalyticsService
         _dbContext = dbContext;
     }
     
-    public async Task<List<MessagesActivity>> GetMessagesActivityAsync(string serverId, DateTime start, DateTime end, string interval)
+    public async Task<List<MessagesActivity>> GetMessagesActivityAsync(string serverId, DateTime start, DateTime end, string interval,
+        TimeZoneInfo? timeZone = null)
     {
         var query = _dbContext.Messages.Where(m =>
             m.Channel.ServerId == serverId && m.Timestamp >= start && m.Timestamp < end);
+        if (interval == "day" && timeZone is not null)
+        {
+            var ianaId = TimeZoneInfo.TryConvertWindowsIdToIanaId(timeZone.Id, out var convertedId)
+                ? convertedId
+                : timeZone.Id;
+            var counts = await query
+                .GroupBy(m => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(m.Timestamp.UtcDateTime, ianaId).Date)
+                .Select(g => new MessagesActivity(g.Key, g.Count()))
+                .ToListAsync();
+
+            if (start >= end)
+            {
+                return counts;
+            }
+
+            var firstDay = TimeZoneInfo.ConvertTimeFromUtc(start, timeZone).Date;
+            var lastDay = TimeZoneInfo.ConvertTimeFromUtc(end.AddTicks(-1), timeZone).Date;
+            return FillMissingIntervals(counts, firstDay, lastDay.AddDays(1), interval);
+        }
+
         var activities = new List<MessagesActivity>();
+        var minuteOffset = interval == "hour" && timeZone is not null ? start.Minute : 0;
         if (interval == "day")
         {
             var grouped = query.GroupBy(m => m.Timestamp.Date);
@@ -29,29 +51,22 @@ public class AnalyticsService
         }
         else if(interval == "hour")
         {
-            var grouped = query.GroupBy(m => new
-            {
-                m.Timestamp.Year,
-                m.Timestamp.Month,
-                m.Timestamp.Day,
-                m.Timestamp.Hour
-            });
-            var messageActivities = grouped
-                .OrderBy(g => g.Key.Year)
-                .ThenBy(g => g.Key.Month)
-                .ThenBy(g => g.Key.Day)
-                .ThenBy(g => g.Key.Hour)
-                .Select(g =>
-                    new MessagesActivity(
-                        new DateTime(g.Key.Year, g.Key.Month, g.Key.Day, g.Key.Hour, 0, 0, DateTimeKind.Utc),
-                        g.Count()));
-            activities = await messageActivities.ToListAsync();
+            var counts = await query.Select(m => m.Timestamp.UtcDateTime.AddMinutes(-minuteOffset))
+                .GroupBy(timestamp => new { timestamp.Year, timestamp.Month, timestamp.Day, timestamp.Hour })
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToListAsync();
+
+            activities = counts.Select(bucket => new MessagesActivity(
+                    new DateTime(bucket.Key.Year, bucket.Key.Month, bucket.Key.Day, bucket.Key.Hour,
+                        minuteOffset, 0, DateTimeKind.Utc),
+                    bucket.Count))
+                .ToList();
         }
         else
         {
             throw new ArgumentException("Invalid interval");
         }
-        return FillMissingIntervals(activities, start, end, interval);
+        return FillMissingIntervals(activities, start, end, interval, minuteOffset);
     }
     
     public async Task<List<ChannelActivity>> GetChannelActivityAsync(string serverId, DateTime start, DateTime end)
@@ -88,7 +103,8 @@ public class AnalyticsService
         List<MessagesActivity> activities,
         DateTime start,
         DateTime end,
-        string interval)
+        string interval,
+        int minuteOffset = 0)
     {
         switch (interval)
         {
@@ -98,8 +114,8 @@ public class AnalyticsService
             default:
                 throw new ArgumentException("Invalid interval");
         }
-        var curTime = new DateTime(start.Year, start.Month, start.Day, interval == "day" ? 0 : start.Hour, 0, 0,
-            DateTimeKind.Utc);
+        var curTime = new DateTime(start.Year, start.Month, start.Day, interval == "day" ? 0 : start.Hour, minuteOffset, 0,
+            start.Kind);
         var activitiesDict = activities.ToDictionary(a => a.Timestamp);
         var filled = new List<MessagesActivity>();
         while (curTime < end)

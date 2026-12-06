@@ -16,10 +16,11 @@ public class AnalyticsService
     public async Task<List<MessagesActivity>> GetMessagesActivityAsync(string serverId,
         DateTime start,
         DateTime end,
-        string interval)
+        string interval,
+        string timeZoneId)
     {
         return await _http.GetFromJsonAsync<List<MessagesActivity>>(
-                   $"api/Servers/{serverId}/analytics/messages?start={start:O}&end={end:O}&interval={interval}")
+                   $"api/Servers/{serverId}/analytics/messages?start={start:O}&end={end:O}&interval={interval}&timeZoneId={Uri.EscapeDataString(timeZoneId)}")
                ?? new List<MessagesActivity>();
     }
     
