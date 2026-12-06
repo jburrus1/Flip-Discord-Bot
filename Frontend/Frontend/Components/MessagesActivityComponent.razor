@@ -1,29 +1,13 @@
 @using ApexCharts
 @using Frontend.Models
 @using Frontend.Services
-@using Frontend.State
 
 @inject AnalyticsService AnalyticsService
-@inject ServerSelectionState ServerSelectionState
 
-@implements IDisposable
-
-<select @bind="interval" @bind:after="OnIntervalChanged">
+<label for="message-interval">Messages over time interval</label>
+<select id="message-interval" @bind="interval" @bind:after="LoadActivityAsync">
     <option value="day">Daily</option>
     <option value="hour">Hourly</option>
-</select>
-<select @bind="range" @bind:after="OnRangeChanged">
-    @if (interval == "day")
-    {
-        <option value="week">Past Week</option>
-        <option value="month">Past Month</option>
-    }
-    else if (interval == "hour")
-    {
-        <option value="12hours">Past 12 Hours</option>
-        <option value="24hours">Past 24 Hours</option>
-        <option value="48hours">Past 48 Hours</option>
-    }
 </select>
 <ApexChart TItem="MessagesActivity"
            Title="Message Activity"
@@ -39,92 +23,46 @@
 </ApexChart>
 
 @code {
+    [Parameter] public string? ServerId { get; set; }
+    [Parameter] public DateTime Start { get; set; }
+    [Parameter] public DateTime End { get; set; }
+
     private List<MessagesActivity> activities = new();
     private ApexChart<MessagesActivity>? chart;
     private bool chartNeedsUpdate;
-
+    private (string? ServerId, DateTime Start, DateTime End, string Interval)? requestedActivity;
+    private int requestVersion;
     private string interval = "day";
-    private string range = "week";
 
-    protected override async Task OnInitializedAsync()
-    {
-        
-        ServerSelectionState.OnChange += OnServerChanged;
-        await LoadActivityAsync();
-    }
+    protected override Task OnParametersSetAsync() => LoadActivityAsync();
+
     private async Task LoadActivityAsync()
     {
-        var serverId = ServerSelectionState.SelectedServerId;
-        if (string.IsNullOrEmpty(serverId))
+        var request = (ServerId, Start, End, interval);
+        if (requestedActivity == request)
         {
-            activities = new();
             return;
         }
-        var today = DateTime.UtcNow.Date;
-        var now = DateTime.UtcNow;
-        DateTime flooredHour = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, now.Kind);
-        DateTime start, end;
-        switch (range)
+
+        requestedActivity = request;
+        var version = ++requestVersion;
+        var result = ServerId is { Length: > 0 } serverId
+            ? await AnalyticsService.GetMessagesActivityAsync(serverId, Start, End, interval)
+            : new List<MessagesActivity>();
+
+        if (version == requestVersion)
         {
-            case "week":
-                start = today.AddDays(-6);
-                end = today.AddDays(1);
-                break;
-            case "month":
-                start = today.AddMonths(-1);
-                end = today.AddDays(1);
-                break;
-            case "12hours":
-                start = flooredHour.AddHours(-11);
-                end = flooredHour.AddHours(1);
-                break;
-            case "24hours":
-                start = flooredHour.AddHours(-23);
-                end = flooredHour.AddHours(1);
-                break;
-            case "48hours":
-                start = flooredHour.AddHours(-47);
-                end = flooredHour.AddHours(1);
-                break;
-            default:
-                // Display message?
-                return;
+            activities = result;
+            chartNeedsUpdate = true;
         }
-        activities = await AnalyticsService.GetMessagesActivityAsync(serverId, start, end, interval);
     }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (chartNeedsUpdate && chart != null)
+        if (chartNeedsUpdate && chart is not null)
         {
             chartNeedsUpdate = false;
             await chart.UpdateSeriesAsync();
         }
-    }
-    public void Dispose()
-    {
-        ServerSelectionState.OnChange -= OnServerChanged;
-    }
-    
-    private async Task RefreshChartAsync()
-    {
-        await LoadActivityAsync();
-        chartNeedsUpdate = true;
-        StateHasChanged();
-    }
-    
-    private void OnServerChanged()
-    {
-        _ = InvokeAsync(RefreshChartAsync);
-    }
-    
-    private async Task OnIntervalChanged()
-    {
-        range = interval == "day" ? "week" : "24hours";
-        await RefreshChartAsync();
-    }
-    
-    private async Task OnRangeChanged()
-    {
-        await RefreshChartAsync();
     }
 }

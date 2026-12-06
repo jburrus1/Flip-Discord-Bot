@@ -1,7 +1,72 @@
 ﻿@page "/"
 @using Frontend.Components
+@using Frontend.State
+@inject ServerSelectionState ServerSelectionState
+@implements IDisposable
 
 <PageTitle>Home</PageTitle>
 
-<MessagesActivityComponent />
-<ChannelActivityComponent />
+<form class="mb-3" @onsubmit="ApplyDateRange" @onsubmit:preventDefault>
+    <fieldset>
+        <legend class="h6">Chart date range (UTC)</legend>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <div>
+                <label for="activity-start" class="form-label">Start date</label>
+                <input id="activity-start" class="form-control" type="date" required @bind="selectedStart" />
+            </div>
+            <div>
+                <label for="activity-end" class="form-label">End date</label>
+                <input id="activity-end" class="form-control" type="date" required @bind="selectedEnd" />
+            </div>
+            <button type="submit" class="btn btn-primary">Apply</button>
+        </div>
+        @if (dateRangeError is not null)
+        {
+            <div class="text-danger mt-2" role="alert">@dateRangeError</div>
+        }
+    </fieldset>
+</form>
+
+<MessagesActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+<ChannelActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+
+@code {
+    private DateTime? selectedStart;
+    private DateTime? selectedEnd;
+    private DateTime start;
+    private DateTime end;
+    private string? dateRangeError;
+
+    protected override void OnInitialized()
+    {
+        var today = DateTime.UtcNow.Date;
+        selectedStart = today.AddDays(-6);
+        selectedEnd = today;
+        ApplyDateRange();
+        ServerSelectionState.OnChange += OnServerChanged;
+    }
+
+    private void ApplyDateRange()
+    {
+        if (selectedStart is not { } firstDay || selectedEnd is not { } lastDay ||
+            firstDay > lastDay || lastDay == DateTime.MaxValue.Date)
+        {
+            dateRangeError = "Choose a valid start and end date with the end date on or after the start date.";
+            return;
+        }
+
+        dateRangeError = null;
+        start = DateTime.SpecifyKind(firstDay.Date, DateTimeKind.Utc);
+        end = DateTime.SpecifyKind(lastDay.Date.AddDays(1), DateTimeKind.Utc);
+    }
+
+    private void OnServerChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        ServerSelectionState.OnChange -= OnServerChanged;
+    }
+}
