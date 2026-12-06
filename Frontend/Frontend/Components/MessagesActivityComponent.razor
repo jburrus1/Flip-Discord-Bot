@@ -6,8 +6,11 @@
 
 <label for="message-interval">Messages over time interval</label>
 <select id="message-interval" @bind="interval" @bind:after="LoadActivityAsync">
-    <option value="day">Daily</option>
     <option value="hour">Hourly</option>
+    <option value="day">Daily</option>
+    <option value="week">Weekly</option>
+    <option value="month">Monthly</option>
+    <option value="year">Yearly</option>
 </select>
 <ApexChart TItem="MessagesActivity"
            Title="Message Activity"
@@ -60,13 +63,16 @@
 
     private object FormatTimestamp(MessagesActivity activity)
     {
-        if (interval == "day")
+        var timestamp = activity.Timestamp;
+        return interval switch
         {
-            return activity.Timestamp.ToString("MMM dd");
-        }
-
-        var utc = new DateTimeOffset(activity.Timestamp, TimeSpan.Zero);
-        return TimeZoneInfo.ConvertTime(utc, TimeZone).ToString("MMM dd HH:mm zzz");
+            "hour" => TimeZoneInfo.ConvertTime(new DateTimeOffset(timestamp, TimeSpan.Zero), TimeZone)
+                .ToString("MMM dd, yyyy HH:mm zzz"),
+            "week" => $"Week of {timestamp:MMM dd, yyyy}",
+            "month" => timestamp.ToString("MMM yyyy"),
+            "year" => timestamp.ToString("yyyy"),
+            _ => timestamp.ToString("MMM dd, yyyy")
+        };
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

@@ -16,59 +16,58 @@ public class AnalyticsService
     public async Task<List<MessagesActivity>> GetMessagesActivityAsync(string serverId, DateTime start, DateTime end, string interval,
         TimeZoneInfo? timeZone = null)
     {
+        if (interval is not ("hour" or "day" or "week" or "month" or "year"))
+        {
+            throw new ArgumentException("Invalid interval", nameof(interval));
+        }
+
+        if (start >= end)
+        {
+            return [];
+        }
+
         var query = _dbContext.Messages.Where(m =>
             m.Channel.ServerId == serverId && m.Timestamp >= start && m.Timestamp < end);
-        if (interval == "day" && timeZone is not null)
+        var lastInstant = end.AddTicks(-1);
+        if (interval == "hour")
         {
-            var ianaId = TimeZoneInfo.TryConvertWindowsIdToIanaId(timeZone.Id, out var convertedId)
-                ? convertedId
-                : timeZone.Id;
-            var counts = await query
-                .GroupBy(m => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(m.Timestamp.UtcDateTime, ianaId).Date)
-                .Select(g => new MessagesActivity(g.Key, g.Count()))
-                .ToListAsync();
-
-            if (start >= end)
-            {
-                return counts;
-            }
-
-            var firstDay = TimeZoneInfo.ConvertTimeFromUtc(start, timeZone).Date;
-            var lastDay = TimeZoneInfo.ConvertTimeFromUtc(end.AddTicks(-1), timeZone).Date;
-            return FillMissingIntervals(counts, firstDay, lastDay.AddDays(1), interval);
-        }
-
-        var activities = new List<MessagesActivity>();
-        var minuteOffset = interval == "hour" && timeZone is not null ? start.Minute : 0;
-        if (interval == "day")
-        {
-            var grouped = query.GroupBy(m => m.Timestamp.Date);
-            var messageActivities = grouped
-                .OrderBy(g => g.Key.Year)
-                .ThenBy(g => g.Key.Month)
-                .ThenBy(g => g.Key.Day).Select(g => new MessagesActivity(g.Key, g.Count()));
-            activities = await messageActivities.ToListAsync();
-        }
-        else if(interval == "hour")
-        {
+            var minuteOffset = timeZone is not null ? start.Minute : 0;
             var counts = await query.Select(m => m.Timestamp.UtcDateTime.AddMinutes(-minuteOffset))
                 .GroupBy(timestamp => new { timestamp.Year, timestamp.Month, timestamp.Day, timestamp.Hour })
                 .Select(g => new { g.Key, Count = g.Count() })
                 .ToListAsync();
 
-            activities = counts.Select(bucket => new MessagesActivity(
-                    new DateTime(bucket.Key.Year, bucket.Key.Month, bucket.Key.Day, bucket.Key.Hour,
-                        minuteOffset, 0, DateTimeKind.Utc),
-                    bucket.Count))
-                .ToList();
+            var activities = counts.ToDictionary(bucket =>
+                new DateTime(bucket.Key.Year, bucket.Key.Month, bucket.Key.Day, bucket.Key.Hour,
+                    minuteOffset, 0, DateTimeKind.Utc), bucket => bucket.Count);
+            var firstHour = start.Date.AddHours(start.Hour).AddMinutes(minuteOffset);
+            var lastHour = firstHour.AddHours((lastInstant - firstHour).Ticks / TimeSpan.TicksPerHour);
+            return FillMissingIntervals(activities, firstHour, lastHour, interval);
         }
-        else
+
+        var firstDay = start.Date;
+        var lastDay = lastInstant.Date;
+        var dates = query.Select(m => m.Timestamp.Date);
+        if (timeZone is not null)
         {
-            throw new ArgumentException("Invalid interval");
+            var ianaId = TimeZoneInfo.TryConvertWindowsIdToIanaId(timeZone.Id, out var convertedId)
+                ? convertedId
+                : timeZone.Id;
+            dates = query.Select(m => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(m.Timestamp.UtcDateTime, ianaId).Date);
+            firstDay = TimeZoneInfo.ConvertTimeFromUtc(start, timeZone).Date;
+            lastDay = TimeZoneInfo.ConvertTimeFromUtc(lastInstant, timeZone).Date;
         }
-        return FillMissingIntervals(activities, start, end, interval, minuteOffset);
+
+        var dailyCounts = await dates.GroupBy(date => date)
+            .Select(g => new MessagesActivity(g.Key, g.Count()))
+            .ToListAsync();
+
+        var calendarCounts = dailyCounts.GroupBy(day => GetCalendarBucketStart(day.Timestamp, interval))
+            .ToDictionary(bucket => bucket.Key, bucket => bucket.Sum(day => day.Count));
+        return FillMissingIntervals(calendarCounts, GetCalendarBucketStart(firstDay, interval),
+            GetCalendarBucketStart(lastDay, interval), interval);
     }
-    
+
     public async Task<List<ChannelActivity>> GetChannelActivityAsync(string serverId, DateTime start, DateTime end)
     {
         var query = _dbContext.Messages.Where(m =>
@@ -99,46 +98,38 @@ public class AnalyticsService
         return activities.UnionBy(members, activity => activity.Id).ToList();
     }
     
-    private List<MessagesActivity> FillMissingIntervals(
-        List<MessagesActivity> activities,
-        DateTime start,
-        DateTime end,
-        string interval,
-        int minuteOffset = 0)
+    private static DateTime GetCalendarBucketStart(DateTime date, string interval)
     {
-        switch (interval)
+        return interval switch
         {
-            case "day":
-            case "hour":
-                break;
-            default:
-                throw new ArgumentException("Invalid interval");
-        }
-        var curTime = new DateTime(start.Year, start.Month, start.Day, interval == "day" ? 0 : start.Hour, minuteOffset, 0,
-            start.Kind);
-        var activitiesDict = activities.ToDictionary(a => a.Timestamp);
+            "week" => date.AddDays(-(((int)date.DayOfWeek + 6) % 7)),
+            "month" => new DateTime(date.Year, date.Month, 1, 0, 0, 0, date.Kind),
+            "year" => new DateTime(date.Year, 1, 1, 0, 0, 0, date.Kind),
+            _ => date
+        };
+    }
+
+    private static List<MessagesActivity> FillMissingIntervals(
+        Dictionary<DateTime, int> counts, DateTime firstBucket, DateTime lastBucket, string interval)
+    {
         var filled = new List<MessagesActivity>();
-        while (curTime < end)
+        var bucket = firstBucket;
+        while (bucket <= lastBucket)
         {
-            if (activitiesDict.TryGetValue(curTime, out var curActivity))
+            filled.Add(new MessagesActivity(bucket, counts.GetValueOrDefault(bucket)));
+            if (bucket == lastBucket)
             {
-                filled.Add(curActivity);
+                break;
             }
-            else
+
+            bucket = interval switch
             {
-                filled.Add(new MessagesActivity(curTime, 0));
-            }
-            switch (interval)
-            {
-                case "day":
-                    curTime = curTime.AddDays(1);
-                    break;
-                case "hour":
-                    curTime = curTime.AddHours(1);
-                    break;
-                default:
-                    throw new ArgumentException("Invalid interval");
-            }
+                "hour" => bucket.AddHours(1),
+                "week" => bucket.AddDays(7),
+                "month" => bucket.AddMonths(1),
+                "year" => bucket.AddYears(1),
+                _ => bucket.AddDays(1)
+            };
         }
 
         return filled;
