@@ -109,4 +109,18 @@ public class ServersController : ControllerBase
         var messages = await _analyticsService.GetChannelActivityAsync(id, start, end);
         return Ok(messages);
     }
+
+    [HttpGet("{id}/analytics/users")]
+    public async Task<ActionResult<List<UserActivity>>> GetUsersActivity(string id,
+        [FromQuery] DateTime start,
+        [FromQuery] DateTime end)
+    {
+        if (!await _serversService.ExistsAsync(id))
+        {
+            return NotFound();
+        }
+
+        var activities = await _analyticsService.GetUserActivityAsync(id, start, end);
+        return Ok(activities);
+    }
 }

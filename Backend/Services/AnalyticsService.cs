@@ -67,6 +67,22 @@ public class AnalyticsService
         activities = await grouped.ToListAsync();
         return FillMissingChannels(activities);
     }
+
+    public async Task<List<UserActivity>> GetUserActivityAsync(string serverId, DateTime start, DateTime end)
+    {
+        var activities = await _dbContext.Messages
+            .Where(m => m.Channel.ServerId == serverId && m.Timestamp >= start && m.Timestamp < end)
+            .GroupBy(m => new { m.AuthorId, m.Author.Username })
+            .Select(g => new UserActivity(g.Key.Username, g.Key.AuthorId, g.Count()))
+            .ToListAsync();
+
+        var members = await _dbContext.ServerMembers
+            .Where(m => m.ServerId == serverId)
+            .Select(m => new UserActivity(m.User.Username, m.UserId, 0))
+            .ToListAsync();
+
+        return activities.UnionBy(members, activity => activity.Id).ToList();
+    }
     
     private List<MessagesActivity> FillMissingIntervals(
         List<MessagesActivity> activities,

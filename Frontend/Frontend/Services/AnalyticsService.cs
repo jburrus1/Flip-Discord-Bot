@@ -24,13 +24,14 @@ public class AnalyticsService
     }
     
     
-    public async Task<List<ChannelActivity>> GetChannelActivityAsync(string serverId,
+    public async Task<List<ActivityCount>> GetActivityBreakdownAsync(string serverId,
         DateTime start,
-        DateTime end)
+        DateTime end,
+        bool groupByUser)
     {
-        var debug = await _http.GetFromJsonAsync<List<ChannelActivity>>(
-                   $"api/Servers/{serverId}/analytics/channels?start={start:O}&end={end:O}")
-               ?? new List<ChannelActivity>();
-        return debug;
+        var resource = groupByUser ? "users" : "channels";
+        return await _http.GetFromJsonAsync<List<ActivityCount>>(
+                   $"api/Servers/{serverId}/analytics/{resource}?start={start:O}&end={end:O}")
+               ?? new List<ActivityCount>();
     }
 }
