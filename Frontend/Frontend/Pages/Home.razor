@@ -18,7 +18,7 @@
 else{
     <form class="mb-3" @onsubmit="ApplyDateRange" @onsubmit:preventDefault>
         <fieldset>
-            <legend class="h6">Chart date range (UTC)</legend>
+            <legend class="h6">Chart date range</legend>
             <div class="d-flex flex-wrap align-items-end gap-2">
                 <div>
                     <label for="activity-start" class="form-label">Start date</label>
@@ -27,6 +27,15 @@ else{
                 <div>
                     <label for="activity-end" class="form-label">End date</label>
                     <input id="activity-end" class="form-control" type="date" required @bind="selectedEnd" />
+                </div>
+                <div>
+                    <label for="activity-timezone" class="form-label">Timezone</label>
+                    <select id="activity-timezone" class="form-select" @bind="selectedTimeZone">
+                        @foreach (var zone in timeZones)
+                        {
+                            <option value="@zone.Id">@zone.Id.Replace('_', ' ').Replace("America/Chicago", "RLT")</option>
+                        }
+                    </select>
                 </div>
                 <button type="submit" class="btn btn-primary">Apply</button>
             </div>
@@ -37,7 +46,7 @@ else{
         </fieldset>
     </form>
 
-    <MessagesActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+    <MessagesActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" TimeZone="timeZone" />
     <div class="row g-3">
         <div class="col-6">
             <ActivityBreakdown ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
@@ -49,6 +58,14 @@ else{
 }
 
 @code {
+    private readonly List<TimeZoneInfo> timeZones = TimeZoneInfo.GetSystemTimeZones()
+        .Prepend(TimeZoneInfo.Utc)
+        .Prepend(TimeZoneInfo.Local)
+        .DistinctBy(zone => zone.Id)
+        .ToList();
+
+    private string selectedTimeZone = TimeZoneInfo.Local.Id;
+    private TimeZoneInfo timeZone = TimeZoneInfo.Local;
     private DateTime? selectedStart;
     private DateTime? selectedEnd;
     private DateTime start;
@@ -73,9 +90,35 @@ else{
             return;
         }
 
+        var zone = timeZones.First(zone => zone.Id == selectedTimeZone);
+        var rangeStart = StartOfDayUtc(firstDay, zone);
+        var rangeEnd = StartOfDayUtc(lastDay.AddDays(1), zone);
+        if (rangeStart >= rangeEnd)
+        {
+            dateRangeError = "Choose a date range that exists in the selected timezone.";
+            return;
+        }
+
         dateRangeError = null;
-        start = DateTime.SpecifyKind(firstDay.Date, DateTimeKind.Utc);
-        end = DateTime.SpecifyKind(lastDay.Date.AddDays(1), DateTimeKind.Utc);
+        start = rangeStart;
+        end = rangeEnd;
+        timeZone = zone;
+    }
+
+    private static DateTime StartOfDayUtc(DateTime date, TimeZoneInfo zone)
+    {
+        var midnight = DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified);
+        while (zone.IsInvalidTime(midnight))
+        {
+            midnight = midnight.AddMinutes(1);
+        }
+
+        if (zone.IsAmbiguousTime(midnight))
+        {
+            return new DateTimeOffset(midnight, zone.GetAmbiguousTimeOffsets(midnight).Max()).UtcDateTime;
+        }
+
+        return TimeZoneInfo.ConvertTimeToUtc(midnight, zone);
     }
 
     private void OnServerChanged()

@@ -85,14 +85,21 @@ public class ServersController : ControllerBase
     public async Task<ActionResult<List<MessagesActivity>>> GetMessagesActivity(string id,
         [FromQuery] DateTime start,
         [FromQuery] DateTime end,
-        [FromQuery] string interval = "day")
+        [FromQuery] string interval = "day",
+        [FromQuery] string? timeZoneId = null)
     {
         if (!await _serversService.ExistsAsync(id))
         {
             return NotFound();
         }
         
-        var messages = await _analyticsService.GetMessagesActivityAsync(id, start, end, interval);
+        TimeZoneInfo? timeZone = null;
+        if (timeZoneId is not null && !TimeZoneInfo.TryFindSystemTimeZoneById(timeZoneId, out timeZone))
+        {
+            return BadRequest("Unknown timezone.");
+        }
+
+        var messages = await _analyticsService.GetMessagesActivityAsync(id, start, end, interval, timeZone);
         return Ok(messages);
     }
 
