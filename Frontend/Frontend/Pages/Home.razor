@@ -6,29 +6,40 @@
 
 <PageTitle>Home</PageTitle>
 
-<form class="mb-3" @onsubmit="ApplyDateRange" @onsubmit:preventDefault>
-    <fieldset>
-        <legend class="h6">Chart date range (UTC)</legend>
-        <div class="d-flex flex-wrap align-items-end gap-2">
-            <div>
-                <label for="activity-start" class="form-label">Start date</label>
-                <input id="activity-start" class="form-control" type="date" required @bind="selectedStart" />
+@if (ServerSelectionState.SelectedServerId is null)
+{
+    <div class="alert alert-warning" role="alert">
+        <h4 class="alert-heading">No server selected</h4>
+        <p>
+            Please select a server from the servers dropdown
+        </p>
+    </div>
+}
+else{
+    <form class="mb-3" @onsubmit="ApplyDateRange" @onsubmit:preventDefault>
+        <fieldset>
+            <legend class="h6">Chart date range (UTC)</legend>
+            <div class="d-flex flex-wrap align-items-end gap-2">
+                <div>
+                    <label for="activity-start" class="form-label">Start date</label>
+                    <input id="activity-start" class="form-control" type="date" required @bind="selectedStart" />
+                </div>
+                <div>
+                    <label for="activity-end" class="form-label">End date</label>
+                    <input id="activity-end" class="form-control" type="date" required @bind="selectedEnd" />
+                </div>
+                <button type="submit" class="btn btn-primary">Apply</button>
             </div>
-            <div>
-                <label for="activity-end" class="form-label">End date</label>
-                <input id="activity-end" class="form-control" type="date" required @bind="selectedEnd" />
-            </div>
-            <button type="submit" class="btn btn-primary">Apply</button>
-        </div>
-        @if (dateRangeError is not null)
-        {
-            <div class="text-danger mt-2" role="alert">@dateRangeError</div>
-        }
-    </fieldset>
-</form>
+            @if (dateRangeError is not null)
+            {
+                <div class="text-danger mt-2" role="alert">@dateRangeError</div>
+            }
+        </fieldset>
+    </form>
 
-<MessagesActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
-<ChannelActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+    <MessagesActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+    <ChannelActivityComponent ServerId="@ServerSelectionState.SelectedServerId" Start="start" End="end" />
+}
 
 @code {
     private DateTime? selectedStart;
